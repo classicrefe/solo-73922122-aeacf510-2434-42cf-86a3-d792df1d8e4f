@@ -1,0 +1,26 @@
+services:
+  pottery-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "${POTTERY_PORT:-8000}:8000"
+    environment:
+      POTTERY_DB_PATH: /data/pottery.db
+      POTTERY_SEED: "${POTTERY_SEED:-1}"
+    volumes:
+      - pottery-data:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+volumes:
+  pottery-data:

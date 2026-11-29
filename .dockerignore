@@ -1,0 +1,13 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+data
+tests
+*.db
+*.db-wal
+*.db-shm
+README.md
+docker-compose.yml
