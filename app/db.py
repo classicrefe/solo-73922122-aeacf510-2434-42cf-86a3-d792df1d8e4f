@@ -59,8 +59,45 @@ CREATE TABLE IF NOT EXISTS progress (
 );
 
 CREATE INDEX IF NOT EXISTS idx_progress_student ON progress(student, lesson_id);
+-- The report fast path looks for progress rows newer than the student's
+-- compaction watermark; this index makes that a range seek instead of a scan.
+CREATE INDEX IF NOT EXISTS idx_progress_student_id ON progress(student, id);
 CREATE INDEX IF NOT EXISTS idx_points_version ON knowledge_points(version_id, kind, position);
 CREATE INDEX IF NOT EXISTS idx_versions_lesson ON versions(lesson_id, version_no);
+
+-- Consolidated per-student knowledge.  "Old records" (progress rows at or
+-- below student_compaction.watermark_progress_id) are folded into one row per
+-- code here, keeping the earliest report as the citation.  Rows above the
+-- watermark stay authoritative in ``progress`` and are merged at read time, so
+-- reports are correct even while consolidation is running or after a crash.
+CREATE TABLE IF NOT EXISTS student_knowledge (
+    student            TEXT    NOT NULL,
+    code               TEXT    NOT NULL,
+    label              TEXT    NOT NULL,
+    lesson_no          INTEGER NOT NULL,
+    version_no         INTEGER NOT NULL,
+    reported_at        TEXT    NOT NULL,
+    source_progress_id INTEGER NOT NULL,
+    position           INTEGER NOT NULL,
+    PRIMARY KEY (student, code)
+);
+
+CREATE INDEX IF NOT EXISTS idx_student_knowledge_order
+    ON student_knowledge(student, reported_at, source_progress_id, position, code);
+
+CREATE TABLE IF NOT EXISTS student_compaction (
+    student               TEXT    PRIMARY KEY,
+    watermark_progress_id INTEGER NOT NULL DEFAULT 0,
+    updated_at            TEXT    NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+
+-- Students with progress rows still waiting to be folded.  Reports enqueue
+-- themselves in the same write transaction as the progress insert, so the
+-- background compactor finds work in O(1) instead of rescanning all history.
+CREATE TABLE IF NOT EXISTS compaction_queue (
+    student     TEXT PRIMARY KEY,
+    enqueued_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
 """
 
 

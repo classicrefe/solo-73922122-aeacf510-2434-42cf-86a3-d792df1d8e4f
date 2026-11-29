@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
-from . import catalog, planner, progress
+from . import catalog, compaction, planner, progress
 from .db import connect, init_db, read_snapshot, transaction
 from .errors import ServiceError
 from .models import (
@@ -47,8 +47,19 @@ async def lifespan(app: FastAPI):
     conn = connect()
     init_db(conn)
     seed_if_requested(conn)
+    # Queue students whose records predate the queue (upgraded databases).
+    with transaction(conn):
+        compaction.bootstrap_queue(conn)
     conn.close()
-    yield
+    # Consolidate old progress records in the background.  The API is ready
+    # immediately: reports merge not-yet-compacted rows at read time, so an
+    # upgraded database or a mid-compaction restart accepts requests at once.
+    compactor = compaction.Compactor()
+    compactor.start()
+    try:
+        yield
+    finally:
+        compactor.stop()
 
 
 app = FastAPI(
@@ -97,7 +108,6 @@ def get_conn() -> Iterator[sqlite3.Connection]:
         yield conn
     finally:
         conn.close()
-
 
 Conn = Depends(get_conn)
 

@@ -147,6 +147,14 @@ def reset_and_seed(conn: sqlite3.Connection) -> dict[str, int]:
     conn.execute("DELETE FROM knowledge_points")
     conn.execute("DELETE FROM versions")
     conn.execute("DELETE FROM lessons")
+    # Reset consolidation together with the records it summarises.  Progress
+    # ids restart at 1, so a leftover watermark would wrongly skip the new
+    # rows; leaving old summaries would credit knowledge the student no longer
+    # has.  Same transaction as the reset, so a concurrent compactor can never
+    # re-introduce pre-reset rows.
+    conn.execute("DELETE FROM student_knowledge")
+    conn.execute("DELETE FROM student_compaction")
+    conn.execute("DELETE FROM compaction_queue")
     conn.execute("DELETE FROM sqlite_sequence WHERE name IN ('progress','knowledge_points','versions','lessons')")
     return seed_demo(conn)
 

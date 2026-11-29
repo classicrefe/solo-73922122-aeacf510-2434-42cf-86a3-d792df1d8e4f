@@ -8,6 +8,9 @@ services:
     environment:
       POTTERY_DB_PATH: /data/pottery.db
       POTTERY_SEED: "${POTTERY_SEED:-1}"
+      POTTERY_COMPACT: "${POTTERY_COMPACT:-1}"
+      POTTERY_COMPACT_BATCH: "${POTTERY_COMPACT_BATCH:-200}"
+      POTTERY_COMPACT_INTERVAL: "${POTTERY_COMPACT_INTERVAL:-0.5}"
     volumes:
       - pottery-data:/data
     healthcheck:

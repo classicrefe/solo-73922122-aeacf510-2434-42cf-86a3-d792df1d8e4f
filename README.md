@@ -18,6 +18,20 @@ docker compose up --build
 - 首次启动自动写入演示数据（8 节课、共 10 个版本，其中第 5 课有 3 个版本；学员 `xiaoming` 已读 1/4/5v1）。
 - 数据持久化在命名卷 `pottery-data`，容器内路径 `/data/pottery.db`（可用 `POTTERY_DB_PATH` 覆盖）。
 - 环境变量：`POTTERY_PORT`（默认 8000）、`POTTERY_SEED=0` 可关闭演示数据。
+- 旧记录整理（默认开启）：`POTTERY_COMPACT=0` 关闭后台整理；`POTTERY_COMPACT_BATCH`（默认 200，每批记录数）、`POTTERY_COMPACT_INTERVAL`（默认 0.5 秒，空转休眠间隔）可调。
+
+### 旧记录整理
+
+学员的已读记录会在后台分批折叠成 `student_knowledge`（每个知识点一行，保留最早的报读作为引用），并用
+`student_compaction.watermark_progress_id` 记录整理水位：
+
+- **报读快路径**：判定「本次实读版教的知识里哪些是新增」时，只按这些知识点编号做索引查询，再合并水位之后尚未整理的记录；
+  整理完成后开销只与本次版次的知识点数量有关，不随已读记录数线性增长。
+- **整理期间可报读**：水位之上的记录在读取时照常合并，因此旧库升级后、整理进行中、整理中断重启后都能立即接请求；
+  未整理完的旧记录不会漏算。每批整理与水位推进在同一个写事务里提交，崩溃后从上次水位继续。
+- **并发报读**：报读在 `BEGIN IMMEDIATE` 写事务内判定新增，两个课稿同时教同一项未掌握知识时，只有先提交的那次把它列为 `newly_learned`。
+- **知识引用**：整理前后 `GET /students/{student}/knowledge` 结果一致，仍引用最早的报读（课号+版次+时间）。
+- **重置演示数据**：`POST /demo/seed` 与整理状态同事务清空，只认重置后的记录。
 
 本地不用 Docker：
 
@@ -26,7 +40,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/uvicorn app.main:app --reload
 ```
 
-## 在 /docs 里试「旧稿迟报」和「补读」
+## 在 /docs 里试「旧稿迟报」「整理期间报读」和「补读」
 
 演示数据里第 5 课已发到 v3，`xiaoming` 在 v1 时读完了第 5 课但拖到现在才报：
 
@@ -44,7 +58,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
    返回 `status: "ok"`，`plan` 里是 `5/3`（补读第 5 课**现行第 3 版**，`is_reread: true`，`previously_read_version_nos: [1]`）→ `6/1`，共 2 步。
 4. `POST /recommendations` 目标 `8` 会得到 `status: "unsolvable"`，`missing_prerequisites` 列出 `glaze.safety`（现行课无人教该知识点）。
 5. 编辑发新版：`POST /lessons/5/versions`（`body`、`prerequisites`、`learned`，可选 `expected_current_version` 做乐观锁）；发版后再调 3 的推荐，步骤会指向新版本。
-6. 恢复演示数据：`POST /demo/seed`。
+6. 恢复演示数据：`POST /demo/seed`。重置后整理水位一并清零，只认重置后的报读。
+
+后台整理默认开启：报读与查询在整理未完成时也照常工作（水位后的记录会实时合并），无需等待。多报几次后可用
+`GET /students/xiaoming/progress` 对照整理前后的 `known` 与 `progress`。
 
 ## 语义要点
 
@@ -57,6 +74,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 | 最短顺序 | 状态 = 已掌握知识点集合，BFS 求最少步数（每读一版算一步）；同长度时优先没读过的课、再按课号/版次稳定排序。 |
 | 无解 | 只列「无论怎么补读都拿不到」的目标读前知识点：现行课完全不教的（`never_taught_by_current_lessons`），或只能经读前永远满足不了的课获得（`blocked_by_unmet_prerequisites`，`blocked_by` 给出根因知识点）。 |
 | 一致性 | 推荐在单个 SQLite 读事务内完成；`snapshot.catalog_revision` / `progress_revision` 可用于比较两次推荐是否基于同一状态。 |
+| 旧记录整理 | 已读记录在后台按学员分批折叠为每个知识点一行；报读只查本次版次的教学点 + 水位后未整理记录。整理水位/汇总与记录同事务重置。 |
 
 ## 接口
 
@@ -83,7 +101,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 .venv/bin/python -m pytest -q
 ```
 
-覆盖：16 节上限、版本与知识点版号、乐观锁、迟报只计旧稿、幂等上报、已读课新版补读、无解根因、BFS 与暴力枚举的最短性对拍、并发发版时读快照不变。
+覆盖：16 节上限、版本与知识点版号、乐观锁、迟报只计旧稿、幂等上报、已读课新版补读、无解根因、BFS 与暴力枚举的最短性对拍、并发发版时读快照不变；旧记录整理（升级旧库、整理中断续跑、整理前后知识一致、报读开销不随历史增长、并发报读只首报计新增、按最早报读引用、重置只认新记录）。
 
 ## 已知限制 / 待办
 

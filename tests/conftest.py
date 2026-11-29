@@ -16,6 +16,9 @@ def app_env(tmp_path, monkeypatch):
     db_path = tmp_path / "test.db"
     monkeypatch.setenv("POTTERY_DB_PATH", str(db_path))
     monkeypatch.setenv("POTTERY_SEED", "0")
+    # Background consolidation is exercised explicitly in test_compaction.py;
+    # leaving it off keeps API tests deterministic.
+    monkeypatch.setenv("POTTERY_COMPACT", "0")
     # Import after env is set so nothing cached points at another database.
     import importlib
 
